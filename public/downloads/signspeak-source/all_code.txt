@@ -1,0 +1,722 @@
+
+================ FILE: README.md ================
+
+# SignSpeak — mã nguồn đầy đủ
+
+Đọc **[MODULE2_MODULE3.md](MODULE2_MODULE3.md)** để xem cấu trúc, phần cứng,
+cài đặt, cách chạy và cách thêm ký hiệu A → B mà không xóa A.
+
+- ESP32: `SignSpeakGloveFirmware/` (Module 1 + Module 2, PlatformIO).
+- Android: `src/` + `android/` (Module 3, React/Capacitor).
+- Database lớn: `public/models/vi_ngram.db` — hiện **schema rỗng**.
+- Python tools: `tools/ngram_db.py`; cài `python -m pip install -r requirements.txt`.
+- Thư viện app: `pnpm install`. Không cài npm/Android SDK bằng pip.
+- Chuẩn bị DB thật: `pnpm model:import "/path/to/vi_bigram.db"`.
+- Android: `pnpm android:open`, chọn điện thoại và Run trong Android Studio.
+- Xuất toàn bộ source: `pnpm source:zip` → `public/downloads/signspeak-source.zip`.
+
+Không có model cử chỉ giả hoặc corpus mẫu trong đường chạy sản phẩm.
+Preview web không chạy native SQLite; kiểm thử ngôn ngữ thật trên APK Android.
+
+
+================ FILE: MODULE2_MODULE3.md ================
+
+# SignSpeak — cấu trúc, triển khai, vận hành và thêm dữ liệu
+
+## 1. Phạm vi bản giao
+
+Giữ source phần cứng Module 1, DTW Module 2 và BLE đang có. Đổi Module 3 từ
+SQLite/WASM sang **SQLite native của Android**. Không cần database server, cloud,
+API key, plugin SQLite bên thứ ba hoặc Python trên điện thoại.
+
+`public/models/vi_ngram.db` hiện là **SQLite schema-only, không có dữ liệu ngôn ngữ**.
+Không nhận dạng ngôn ngữ khi chưa thêm DB thật; không âm thầm fallback demo.
+Mẫu cử chỉ thật phải được người dùng ghi trên board bằng `/learn`.
+
+Toàn bộ source nằm trong repository. `pnpm source:zip` tạo ZIP đầy đủ source app,
+Android, firmware, tests, tools, docs và DB đang đóng gói; không chứa dependencies,
+build, khóa ký APK, .env hay các mẫu sensor trong flash của board.
+ZIP có DB gì phụ thuộc file đang ở public/models tại lúc export; bản giao là DB rỗng.
+
+## 2. Cấu trúc source
+
+```text
+SignSpeakGloveFirmware/
+  src/
+    module1/
+      sensors/                    # flex_adc_driver.c/.h, mpu6500_i2c_driver.c/.h
+      preprocessing/              # EMA, orientation, NVS calibration, onset, ZVDC
+      module1_pipeline.c/.h       # Lấy mẫu 50Hz, phát cửa sổ cử chỉ
+      module1_types.h
+    module2/
+      dtw.h                       # Chi phí DTW 11 kênh
+      recognizer.cpp/.h           # Enrollment, LittleFS, top3
+    ble_transport.cpp/.h          # FIFO, Notify, ACK/retry
+    main.cpp                      # Task acquisition + lệnh Serial + nhận dạng
+  data/README.txt
+  partitions.csv
+  platformio.ini
+  README.md
+src/
+  module3/
+    model.ts                      # Bridge gọi plugin Android
+    ngram.ts                      # N-gram async + cache tối đa 8192 số
+    protocol.ts                   # UTF-8 frame, validate, ACK/dedup
+    SentencePanel.tsx             # Câu nháp, hàng đợi xử lý tuần tự, xác nhận
+  App.tsx                         # 4 tab, BLE, TTS, lịch sử
+  main.tsx
+  index.css
+  vite-env.d.ts
+android/
+  app/src/main/java/com/signspeak/glove/
+    MainActivity.java             # Đăng ký plugin nội bộ
+    NgramDatabasePlugin.java      # Stream asset, SQLite read-only, background thread
+  app/src/main/AndroidManifest.xml # Quyền Android hiện có
+  app/src/main/res/                # Icon, splash, layout, strings
+  app/src/test/                    # Test Android mẫu
+  app/src/androidTest/
+  gradle/                         # Gradle wrapper
+  ...                             # build.gradle, settings, variables, gradlew
+public/
+  models/
+    vi_ngram.db                   # ĐẶT DB Ở ĐÂY thông qua model:import
+    model.json                    # SHA-256, total, vocab, bytes do tool sinh
+    README.md
+  downloads/signspeak-source.zip  # Gói source được export
+scripts/
+  prepare-model.mjs               # pnpm model:import → Python stdlib
+  python.mjs                      # Chọn python/python3 theo OS
+  export-source.py                # Xuất source ZIP
+tools/ngram_db.py                 # Chuẩn bị DB lớn / bổ sung corpus
+tests/
+  module3.test.ts
+  test_ngram_db.py
+  dtw_test.cpp
+requirements.txt
+package.json / pnpm-lock.yaml
+capacitor.config.ts / vite.config.ts / tsconfig.json / index.html
+README.md / MODULE2_MODULE3.md
+.figma/make/site.json             # Metadata được Vite import
+```
+
+`.pio`, `node_modules`, `.gradle`, build sinh tự động, không phải source cần copy.
+Firmware là project riêng, không import vào React.
+
+## 3. Luồng thực thi
+
+```text
+5 Flex + MPU6500
+ → Module 1: hiệu chuẩn/lọc/chuẩn hóa/tách cửa sổ
+ → Module 2: DTW so mẫu thật → top-K ứng viên
+ → BLE Notify (session,seq,items)
+ → App ghép frame/validate/dedup
+ → native SQLite SELECT theo ngữ cảnh
+ → chọn từ, cập nhật câu nháp → ACK
+ → xác nhận câu → lịch sử localStorage + Android TTS
+```
+
+App xử lý SQLite bất đồng bộ, cùng một queue cho packet, retry và thao tác xác nhận.
+Commit dedup sau khi xử lý thành công; packet retry chỉ gửi lại ACK.
+Không đọc TTS từng mảnh BLE hoặc từng danh sách ứng viên.
+Score DTW chưa trộn với score n-gram; giữ cách chấm Python: âm tiết NFC lowercase,
+trung bình log-probability, nội suy unigram/bigram/trigram .1/.3/.6,
+renormalize khi thiếu ngữ cảnh, add-one unigram, giữ thứ tự khi bằng điểm.
+
+## 4. Phần cứng hiện được cấu hình
+
+Một ESP32 classic DevKit 4MB chứa cả Module 1 và Module 2:
+
+| Cảm biến | Chân |
+|---|---|
+| Flex cái | GPIO36 / ADC1_CH0 |
+| Flex trỏ | GPIO39 / ADC1_CH3 |
+| Flex giữa | GPIO34 / ADC1_CH6 |
+| Flex áp út | GPIO35 / ADC1_CH7 |
+| Flex út | GPIO32 / ADC1_CH4 |
+| MPU6500 SDA/SCL | GPIO21/GPIO22, I²C 0x68 |
+| MPU INT | GPIO19 khai báo; pipeline hiện polling |
+
+AD0=0; GND chung, đúng nguồn/module, logic ESP32 3.3V, không đưa 5V vào ADC/GPIO.
+Flex cần mạch chia áp đúng, giá trị điện trở phải phù hợp cảm biến thật.
+MPU6500 WHO_AM_I phải 0x70; không tự xem MPU6050/9250 là cùng chip.
+Nếu thực tế hai ESP32 hoặc board khác, phải đổi kiến trúc/chân tương ứng.
+
+## 5. Cài công cụ
+
+### Máy tính
+
+1. Node/pnpm tương thích Capacitor 8 và dự án (Node 22+ phù hợp), Python 3.10+.
+2. Android Studio, JDK 21, Android SDK 36 và platform-tools; kiểm tra thêm yêu cầu
+   Gradle/Capacitor theo phiên bản cài. Bật USB debugging trên điện thoại.
+3. VS Code + PlatformIO IDE, hoặc PlatformIO CLI từ requirements.
+4. Driver USB đúng loại chip USB/UART trên board.
+
+```sh
+python -m venv .venv
+# Windows PowerShell:
+.venv\\Scripts\\Activate.ps1
+# Linux/macOS:
+# source .venv/bin/activate
+
+python -m pip install -r requirements.txt
+pnpm install
+```
+
+`requirements.txt` cài PlatformIO, không cài React/Gradle/Android SDK.
+Tool SQLite dùng `sqlite3` thuộc Python stdlib, không cần pip sqlite3/datasets.
+Nếu tự chạy script build_db.py cũ tải HuggingFace, dùng requirements riêng của
+project Python đó; tool hiện tại làm việc với DB/corpus đã có, không tải corpus mạng.
+
+### Điện thoại
+
+Cài/bật voice tiếng Việt offline nếu cần TTS hoàn toàn offline.
+Voice do engine cung cấp có thể dùng mạng; không mặc định mọi voice đều local.
+Không cần Python, pip, SQLite app hoặc server trên điện thoại.
+
+## 6. Đặt database lớn
+
+### Đã kiểm tra vi_bigram.db trong ZIP người dùng
+
+- File 27.041.792 byte.
+- `unigrams`: 128.256 dòng.
+- `bigrams`: 1.249.722 dòng.
+- Không có bảng trigrams.
+- Schema thật:
+
+```sql
+CREATE TABLE unigrams (
+  word TEXT PRIMARY KEY, count INTEGER
+) WITHOUT ROWID;
+CREATE TABLE bigrams (
+  w1 TEXT, w2 TEXT, count INTEGER,
+  PRIMARY KEY(w1,w2)
+) WITHOUT ROWID;
+```
+
+Đây là thống kê âm tiết và cặp âm tiết, KHÔNG chứa vector flex/IMU cho chữ A/B.
+Ảnh vi_ngram.db khoảng 93MiB chưa cung cấp nội dung; tool hỗ trợ thêm bảng
+`trigrams(w1,w2,w3,count)` nếu schema đúng, không tuyên bố đã kiểm tra file trong ảnh.
+
+### Lệnh đóng gói
+
+Giữ DB gốc ở thư mục dữ liệu của bạn, rồi chạy tại root:
+
+```sh
+pnpm model:import "D:/du-lieu/vi_bigram.db"
+# hoặc:
+pnpm model:import "D:/du-lieu/vi_ngram.db"
+pnpm android:open
+```
+
+Tool tạo bản chuẩn bị tại `public/models/vi_ngram.db`, không sửa DB nguồn.
+Không bắt buộc có cả 2 DB; loader dùng tên đích chung, tự nhận biết có trigram.
+Không chỉ copy DB bằng tay rồi giữ model.json cũ.
+
+Chuẩn bị trên máy tính bằng SQLite disk-backed, copy theo trang, cache khoảng8MiB,
+temp trên đĩa; thêm index còn thiếu, bảng context_bigrams/context_trigrams và
+model_stats. Tổng ngữ cảnh tính từ n-gram còn giữ trong DB, đúng cách pruning của
+Python cũ. Tính SHA-256 streaming, ghi model.json để cập nhật phiên bản.
+Nguồn không cần có bảng derived này trước import.
+
+### Vì sao phù hợp DB lớn hơn
+
+Android lần đầu stream asset bằng buffer64KiB vào private storage; không đi qua
+JavaScript ArrayBuffer/base64. Kiểm SHA, validate, promote file rồi mở read-only.
+Lần sau dùng bản đã cài theo SHA. APK có DB mới → SHA mới → cài bản mới; chỉ xóa
+bản cũ sau khi mở bản mới thành công. Không phụ thuộc versionCode để nhận đổi DB.
+SQLite chạy ở worker Java, cache trang cấu hình khoảng8MiB, query trả tối đa32 dòng.
+N-gram chỉ query khóa cần dùng và cache8192 số, không SUM toàn bảng lúc nhận từ.
+
+Cần đủ đĩa cho APK, bản SQLite riêng và bản tạm khi cập nhật, thực tế nên dự phòng
+nhiều lần kích thước DB. Import có thể lâu vì validate/index/aggregate; benchmark
+trên điện thoại đích. Native không đồng nghĩa RAM hoặc latency bằng0.
+DB rỗng đi kèm chỉ đánh dấu chỗ đặt file; app báo chưa sẵn sàng, không nhận ACK
+ngôn ngữ cho đến khi đóng gói/cài DB thật.
+
+Preview trình duyệt không có SQLite Android: vẫn xem giao diện/TTS web, nhưng
+không chạy n-gram thật. Không fallback WASM toàn DB. `sql.js` chỉ là dev dependency
+cho unit test in-memory, không nằm trong bundle runtime.
+
+## 7. Build và chạy app
+
+```sh
+pnpm install
+pnpm model:import "D:/du-lieu/vi_ngram.db"
+pnpm android:open
+```
+
+`android:open` đã build web + cap sync android rồi mở Android Studio.
+Chọn thiết bị và Run; build APK qua Android Studio. Khi chỉ đổi DB vẫn phải sync/
+build/cài lại APK. Giữ package/app data khi cập nhật để giữ lịch sử/settings;
+uninstall/clear data sẽ xóa dữ liệu cục bộ.
+Plugin `NgramDatabasePlugin.java` tự đăng ký trong MainActivity, không cần
+`pnpm add @capacitor-community/sqlite`. Không hỗ trợ iOS ở bản này.
+
+## 8. Build/nạp firmware thật
+
+Mở folder firmware riêng:
+
+```sh
+cd SignSpeakGloveFirmware
+pio run
+pio run -t upload
+# CHỈ LẦN ĐẦU hoặc khi chủ ý reset mẫu:
+pio run -t uploadfs
+pio device monitor -b 115200
+```
+
+`uploadfs` ghi đè LittleFS, XÓA TẤT CẢ mẫu đã học. Không chạy mỗi lần thêm chữ B!
+Board/flash/partition phải đúng trước nạp; sao lưu board trước đổi phân vùng.
+platformio.ini ghim espressif32@6.10.0, ArduinoJson tự cài, BLE có trong core.
+Nguồn firmware không đổi trong bản chuyển native DB này.
+
+### Hiệu chuẩn
+
+Serial UTF-8, LF/CRLF:
+
+```text
+c
+```
+
+Theo CAL countdown: duỗi tự nhiên/đứng yên5s, nắm tay5s. Chờ lưu NVS thành công.
+Mỗi flex cần span tối thiểu300 ADC. `s` xem lỗi IMU/raw/timing50Hz.
+Profile hiệu chuẩn thay đổi thì mẫu có fingerprint cũ không được so; phải ghi lại
+các mẫu. Không hiệu chuẩn lại chỉ vì thêm nhãn mới nếu điều kiện đeo không đổi.
+
+## 9. Đang có chữ A, thêm chữ B mà giữ A như thế nào?
+
+### 9.1 Dữ liệu NHẬN DẠNG CỬ CHỈ — nằm trong flash ESP32
+
+```text
+/list
+```
+
+Ví dụ A đã nằm slot0,1,2. Chọn slot trống3,4,5 để thêm B:
+
+```text
+/learn 3 B
+```
+
+Chờ `[ARMED]`, nghỉ tay rồi làm ký hiệu B thật một lần, chờ `[LEARN SAVED]`.
+Lặp lại từng lệnh, mỗi lần làm lại B:
+
+```text
+/learn 4 B
+/learn 5 B
+/list
+```
+
+A vẫn ở0,1,2; B mới ở3,4,5. Không cần sửa C++ để thêm nhãn.
+Có12 slot0..11 cho TẤT CẢ mẫu; mỗi `/learn` chiếm1 slot, không phải12 nhãn xN mẫu.
+Ghi vào slot có sẵn sẽ thay mẫu slot đó. `/erase 3` chỉ xóa slot3.
+Nhãn UTF-8 tối đa47byte, 15..75 khung x11 kênh.
+Chỉ gõ `/learn 3 B` chưa tạo mẫu; PHẢI làm cử chỉ thật sau đó.
+Nếu quá30s hoặc không vượt điều kiện onset/offset thì không ghi được.
+Không `uploadfs`, không đổi calibration nếu muốn giữ mẫu A có hiệu lực.
+Đổi người đeo/vị trí sensor hoặc recalibrate thì ghi lại cả A và B.
+
+### 9.2 Ngưỡng nhận dạng
+
+Ban đầu threshold=0, nhận dạng khóa. Có thể đặt `/threshold 1` để đo trên cử chỉ
+held-out, chưa nối app, xem DTW distance cho đúng/sai. Chọn cutoff từ phân bố đo
+thật, không lấy1 làm ngưỡng sản phẩm mặc định. Sau đo, reboot xóa FIFO thử rồi đặt:
+
+```text
+/threshold <giá-trị-đã-đo>
+```
+
+Thay placeholder bằng số thật; threshold chỉ giữ RAM, phải đặt lại sau reboot.
+Với chữ A/B tĩnh: pipeline hiện dựa chuyển động onset/offset, phải tạo cửa sổ
+cử chỉ thật (chuyển sang tư thế rồi giữ/nghỉ). Chưa có bộ static-pose sampling
+riêng; chỉ giữ tay tĩnh từ đầu có thể không tạo cửa sổ.
+DTW cá nhân hóa không bảo đảm phân biệt A/B: đo confusion/false-positive thực tế.
+
+### 9.3 Dữ liệu NGÔN NGỮ — nằm trong vi_bigram/vi_ngram.db trên app
+
+Thêm cử chỉ B trên board KHÔNG tự thêm thống kê B vào SQLite.
+Ngược lại thêm dòng 'b' trong SQLite KHÔNG dạy ESP32 nhận dạng hình tay B.
+Nếu app nhận chỉ một ứng viên B, vẫn chọn được B dù chưa có trong DB nhờ unigram
+smoothing; nếu nhiều ứng viên thì thống kê ngữ cảnh sẽ ảnh hưởng lựa chọn.
+
+Không thêm ký hiệu bằng SQL ngẫu nhiên count=100 rồi coi là đã huấn luyện.
+Thêm văn bản thực, ví dụ tạo file UTF-8 corpus cá nhân ở ngoài source:
+
+```text
+tôi muốn uống nước.
+tôi cần giúp đỡ.
+```
+
+Nếu thật sự xử lý chữ cái, corpus cần phản ánh cách đọc chữ cái trong miền dùng.
+N-gram hiện dựa âm tiết, không phải mô hình sửa chính tả/ghép chuỗi chữ cái.
+Nó không tự biến chuỗi A,B thành từ hay chuyển ngữ pháp ký hiệu sang tiếng Việt.
+
+Chạy trên BẢN LÀM VIỆC của DB gốc:
+
+```sh
+python tools/ngram_db.py append --db "D:/du-lieu/vi_ngram.db" --text "D:/du-lieu/corpus-moi.txt" --weight 1
+pnpm model:import "D:/du-lieu/vi_ngram.db"
+pnpm android:open
+```
+
+Tool backup thành `vi_ngram.before-update.db` trước khi sửa, upsert cộng count
+vào các khóa đang có, thêm khóa mới, giữ dữ liệu cũ. Backup đã tồn tại thì dừng,
+bạn chuyển backup sang nơi an toàn trước lần sửa kế tiếp. Lỗi transaction rollback.
+Chạy append hai lần cùng corpus sẽ đếm hai lần; lưu nhật ký corpus đã thêm.
+Không hỗ trợ tự trừ corpus đã thêm; phục hồi backup nếu nhập nhầm.
+Không vượt ranh giới dấu câu/dòng; NFC lowercase và đếm âm tiết.
+DB bigram chỉ cập nhật unigram/bigram, không tự suy trigram từ dữ liệu cặp cũ.
+Muốn trigram đầy đủ phải build lại từ corpus gốc với pipeline riêng.
+
+## 10. Chạy hệ thống hàng ngày
+
+1. Bật board có calibration và templates.
+2. Đặt cutoff đã đo sau reboot.
+3. Mở APK có DB thật, chờ SQLite native sẵn sàng.
+4. Kết nối SignSpeakGlove, cấp Bluetooth/Nearby Devices.
+5. Thực hiện ký hiệu đã ghi mẫu; xem DTW/QUEUED/ACK.
+6. Nghỉ tay, đợi giao hết packet, bấm Xác nhận câu trên app.
+7. App lưu lịch sử localStorage và đọc nếu bật tự động.
+
+`/end` xác nhận từ board, `/reset` bỏ câu, `/retry` thử lại FIFO sau timeout.
+Không trộn xác nhận trên app khi board còn dữ liệu chưa giao.
+
+## 11. Kiểm thử / giới hạn còn lại
+
+```sh
+pnpm test:modules
+pnpm test:db
+pnpm exec tsc --noEmit
+pnpm build
+g++ -std=c++11 tests/dtw_test.cpp -o /tmp/signspeak-dtw-test
+/tmp/signspeak-dtw-test
+```
+
+Unit tests dùng fixture tổng hợp CHỈ TRONG TEST, không có dữ liệu giả chạy sản phẩm.
+Test DB không phụ thuộc database người dùng; kiểm tra thêm B không mất A,
+backup, metadata/hash, DB sai không ghi đè output. Test JS kiểm tra async scoring,
+UTF-8 split/DataView offset, ACK/dedup và DB rỗng bị chặn.
+
+Native Java cần build Gradle/Android Studio trên máy có JDK/SDK; web build
+không chứng minh native compile hoặc BLE/TTS hoạt động. Thử first install,
+relaunch, cập nhật DB mới, DB rỗng/hỏng, mất Bluetooth, 3 retry, chuyển tab, airplane
+mode/TTS local, giữ tư thế lâu và hai sự kiện cùng nhãn. Đo RAM/latency với DB93MiB.
+
+Giới hạn không đổi: FIFO BLE8 + queue cửa sổ2 + một kết quả chờ; full có thể mất
+cửa sổ, phải giảm nhịp. ACK sau xử lý RAM không phải durable inbox; restart app
+có thể xử lý lặp pending packet. Chưa exactly-once qua crash, chưa auto reconnect/
+backoff, chưa bonding/mã hóa BLE chủ động. Chunk20byte/25ms, timeout2.5s sau mảnh
+cuối, tối đa3retry, giữ head khi hết retry. Native query chậm → board có thể retry;
+queue app tuần tự + dedup sẽ ACK lại sau khi xong. Câu nháp tối đa100 mục.
+TTS latency cũ không đại diện latency sensor→ngôn ngữ→giọng.
+
+## 12. Xuất toàn bộ source
+
+```sh
+pnpm source:zip
+```
+
+Lấy `public/downloads/signspeak-source.zip`, hoặc nút tải source trong app.
+Các file cũ không cần sửa vẫn được giữ trong ZIP. ZIP không kèm node_modules/
+.pio/build nên máy nhận phải chạy install/build theo hướng dẫn trên.
+
+
+================ FILE: package.json ================
+
+{
+  "name": "figma-make-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "source:zip": "node scripts/python.mjs scripts/export-source.py",
+    "test:db": "node scripts/python.mjs -m unittest discover -s tests -p test_ngram_db.py -v",
+    "model:import": "node scripts/prepare-model.mjs",
+    "test:modules": "tsx --test tests/module3.test.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "format": "oxfmt",
+    "android:sync": "pnpm build && cap sync android",
+    "android:open": "pnpm android:sync && cap open android"
+  },
+  "dependencies": {
+    "@capacitor-community/bluetooth-le": "^8.3.0",
+    "@capacitor-community/text-to-speech": "^8.0.2",
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/core": "^8.6.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.0",
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/sql.js": "^1.16.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "oxfmt": "^0.2.0",
+    "sql.js": "^1.17.0",
+    "tailwindcss": "^4.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.0",
+    "vite": "^8.0.5"
+  }
+}
+
+
+================ FILE: requirements.txt ================
+
+# Python 3.10+; scripts under tools/ use only stdlib (sqlite3, argparse, zipfile).
+# This installs PlatformIO CLI for building/flashing the ESP32 firmware.
+platformio>=6.1.18,<7
+# React/Capacitor dependencies: pnpm install (package.json + pnpm-lock.yaml).
+# Java/Android SDK: install through Android Studio, not pip.
+
+
+================ FILE: capacitor.config.ts ================
+
+import type { CapacitorConfig } from "@capacitor/cli"
+
+const config: CapacitorConfig = {
+  appId: "com.signspeak.glove",
+  appName: "SignSpeak",
+  webDir: "dist",
+}
+
+export default config
+
+
+================ FILE: SignSpeakGloveFirmware\README.md ================
+
+# SignSpeak hardware firmware
+
+Module 1 (source supplied by user) + Module 2 DTW run on one ESP32 DevKit.
+Read `../MODULE2_MODULE3.md` before flashing, changing partitions or recording.
+
+No simulated gesture input. Run `c` to calibrate and `/learn SLOT LABEL` to
+enroll real sensor windows. No recognition until templates and a measured
+`/threshold` are configured. This is template DTW, not a pretrained neural model.
+
+`pio run -t uploadfs` erases learned templates; only use for first setup/reset.
+Verify board/pin/flash layout. MPU6500 WHO_AM_I must be 0x70.
+
+
+================ FILE: SignSpeakGloveFirmware\platformio.ini ================
+
+[platformio]
+default_envs = yolo_uno
+
+[env:yolo_uno]
+platform = espressif32@6.10.0
+board = esp32dev
+framework = arduino
+
+monitor_speed = 115200
+upload_speed = 460800
+board_build.filesystem = littlefs
+board_build.partitions = partitions.csv
+build_flags =
+    -I src/module1
+    -I src/module1/sensors
+    -I src/module1/preprocessing
+
+; BLEDevice/BLEServer da co san trong Arduino core cua ESP32.
+lib_deps =
+    bblanchon/ArduinoJson@^7.3.1
+
+
+================ FILE: scripts\prepare-model.mjs ================
+
+import { spawnSync } from "node:child_process"
+// Delegate streaming copy, validation and aggregation to Python stdlib SQLite.
+const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3")
+const args = process.argv.slice(2)
+if (!args.length) throw new Error('Dùng: pnpm model:import "/path/to/vi_ngram.db"')
+const result = spawnSync(python, ["tools/ngram_db.py", "prepare", ...args], { stdio: "inherit" })
+if (result.error) throw result.error
+process.exitCode = result.status ?? 1
+
+
+================ FILE: scripts\python.mjs ================
+
+import { spawnSync } from "node:child_process"
+const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3")
+const result = spawnSync(python, process.argv.slice(2), { stdio: "inherit" })
+if (result.error) throw result.error
+process.exitCode = result.status ?? 1
+
+
+================ FILE: tools\ngram_db.py ================
+
+"""Disk-backed model preparation/update tool. Python 3.10+, standard library only."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import tempfile
+import unicodedata
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "public" / "models" / "vi_ngram.db"
+
+
+def tables(db):
+    return {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def validate(db, allow_empty=False):
+    names = tables(db)
+    for table, columns in (("unigrams", "word,count"), ("bigrams", "w1,w2,count")):
+        db.execute(f"SELECT {columns} FROM {table} LIMIT 0")
+    if "trigrams" in names:
+        db.execute("SELECT w1,w2,w3,count FROM trigrams LIMIT 0")
+    for table in ("unigrams", "bigrams", "trigrams"):
+        if table not in names:
+            continue
+        if db.execute(f"SELECT 1 FROM {table} WHERE typeof(count)!='integer' OR count<=0 LIMIT 1").fetchone():
+            raise ValueError(f"{table}: count must be a positive integer")
+        columns = ["word"] if table == "unigrams" else (["w1", "w2"] if table == "bigrams" else ["w1", "w2", "w3"])
+        bad = " OR ".join(f"{c} IS NULL OR typeof({c})!='text' OR length(trim({c}))=0" for c in columns)
+        if db.execute(f"SELECT 1 FROM {table} WHERE {bad} LIMIT 1").fetchone():
+            raise ValueError(f"{table}: blank/invalid token")
+        group = ",".join(columns)
+        if db.execute(f"SELECT 1 FROM {table} GROUP BY {group} HAVING COUNT(*)>1 LIMIT 1").fetchone():
+            raise ValueError(f"{table}: duplicate keys")
+    total, vocab = db.execute("SELECT COALESCE(SUM(count),0),COUNT(*) FROM unigrams").fetchone()
+    if not allow_empty and not vocab:
+        raise ValueError("Database contains no language data")
+    return total, vocab
+
+
+def derived(db):
+    total, vocab = validate(db, allow_empty=True)
+    def ensure_index(table, columns):
+        # WITHOUT ROWID primary keys in the supplied DB are already indexed.
+        for index in db.execute(f"PRAGMA index_list({table})").fetchall():
+            indexed = [row[2] for row in db.execute(f'PRAGMA index_info("{index[1]}")')]
+            if indexed == columns and index[2]:
+                return
+        db.execute(f"CREATE UNIQUE INDEX ss_{table} ON {table}({','.join(columns)})")
+    ensure_index("unigrams", ["word"])
+    ensure_index("bigrams", ["w1", "w2"])
+    db.execute("DROP TABLE IF EXISTS context_bigrams")
+    db.execute("CREATE TABLE context_bigrams(w1 TEXT PRIMARY KEY,total INTEGER NOT NULL) WITHOUT ROWID")
+    db.execute("INSERT INTO context_bigrams SELECT w1,SUM(count) FROM bigrams GROUP BY w1")
+    if "trigrams" in tables(db):
+        ensure_index("trigrams", ["w1", "w2", "w3"])
+        db.execute("DROP TABLE IF EXISTS context_trigrams")
+        db.execute("CREATE TABLE context_trigrams(w1 TEXT,w2 TEXT,total INTEGER NOT NULL,PRIMARY KEY(w1,w2)) WITHOUT ROWID")
+        db.execute("INSERT INTO context_trigrams SELECT w1,w2,SUM(count) FROM trigrams GROUP BY w1,w2")
+    db.execute("DROP TABLE IF EXISTS model_stats")
+    db.execute("CREATE TABLE model_stats(id INTEGER PRIMARY KEY,total INTEGER,vocab INTEGER)")
+    db.execute("INSERT INTO model_stats VALUES(1,?,?)", (total, vocab))
+    db.execute("PRAGMA user_version=1")
+    return total, vocab
+
+
+def digest(path):
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def prepare(source=None, output=OUTPUT):
+    output = Path(output).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(suffix=".db", dir=output.parent)
+    os.close(handle)
+    temp = Path(temp)
+    try:
+        with sqlite3.connect(temp) as target:
+            target.execute("PRAGMA temp_store=FILE")
+            target.execute("PRAGMA cache_size=-8192")
+            if source:
+                source = Path(source).resolve()
+                if not source.is_file():
+                    raise ValueError(f"Missing source: {source}")
+                with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as original:
+                    validate(original)
+                    original.backup(target, pages=256)
+            else:
+                target.execute("CREATE TABLE unigrams(word TEXT PRIMARY KEY,count INTEGER NOT NULL) WITHOUT ROWID")
+                target.execute("CREATE TABLE bigrams(w1 TEXT,w2 TEXT,count INTEGER NOT NULL,PRIMARY KEY(w1,w2)) WITHOUT ROWID")
+                target.execute("CREATE TABLE trigrams(w1 TEXT,w2 TEXT,w3 TEXT,count INTEGER NOT NULL,PRIMARY KEY(w1,w2,w3)) WITHOUT ROWID")
+            total, vocab = derived(target)
+            if target.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("SQLite quick_check failed")
+        revision = digest(temp)
+        manifest = {"sha256": revision, "total": total, "vocab": vocab, "bytes": temp.stat().st_size}
+        os.replace(temp, output)
+        metadata = output.with_name("model.json")
+        pending = metadata.with_suffix(".json.tmp")
+        pending.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(pending, metadata)
+        print(f"Prepared {output}: {vocab} unigrams; sha256={revision}")
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def append_corpus(path, corpus, weight):
+    if weight < 1:
+        raise ValueError("Weight must be positive")
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise ValueError("Database does not exist")
+    # Snapshot before changes. Rollback protects writes; backup protects user mistakes.
+    backup = path.with_name(path.stem + ".before-update.db")
+    if backup.exists():
+        raise ValueError(f"Backup exists: {backup}. Move it before another update.")
+    with sqlite3.connect(path) as db:
+        validate(db, allow_empty=True)
+        with sqlite3.connect(backup) as saved:
+            db.backup(saved, pages=256)
+        with db:
+            names = tables(db)
+            with Path(corpus).open(encoding="utf-8-sig") as text:
+                for line in text:
+                    for sentence in re.split(r"[.!?;\r\n…]+", line):
+                        tokens = re.findall(r"[^\W\d_]+", unicodedata.normalize("NFC", sentence).lower())
+                        for order, table in enumerate(("unigrams", "bigrams", "trigrams"), 1):
+                            if table not in names:
+                                continue
+                            columns = ["word"] if order == 1 else [f"w{i}" for i in range(1, order + 1)]
+                            cols = ",".join(columns)
+                            marks = ",".join("?" for _ in range(order + 1))
+                            sql = f"INSERT INTO {table}({cols},count) VALUES({marks}) ON CONFLICT({cols}) DO UPDATE SET count=count+excluded.count"
+                            db.executemany(sql, ((*tokens[i:i + order], weight) for i in range(len(tokens) - order + 1)))
+            derived(db)
+    print(f"Updated {path}. Backup: {backup}. Run model:import before rebuilding APK.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    init = sub.add_parser("init", help="Create schema-only placeholder, never invented data")
+    init.add_argument("--output", type=Path, default=OUTPUT)
+    prep = sub.add_parser("prepare")
+    prep.add_argument("source", type=Path)
+    prep.add_argument("--output", type=Path, default=OUTPUT)
+    update = sub.add_parser("append")
+    update.add_argument("--db", required=True, type=Path)
+    update.add_argument("--text", required=True, type=Path)
+    update.add_argument("--weight", type=int, default=1)
+    args = parser.parse_args()
+    if args.command == "init":
+        if args.output.exists():
+            raise SystemExit("Refusing to replace existing DB. Move it first.")
+        prepare(output=args.output)
+    elif args.command == "prepare":
+        prepare(args.source, args.output)
+    else:
+        append_corpus(args.db, args.text, args.weight)
+
+
+if __name__ == "__main__":
+    main()
+
