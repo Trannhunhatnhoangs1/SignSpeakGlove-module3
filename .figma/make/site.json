@@ -1,0 +1,10 @@
+{
+  "description": "Displays the Module 3 app interface based on the provided project specifications, giving users a complete, cohesive application experience.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
