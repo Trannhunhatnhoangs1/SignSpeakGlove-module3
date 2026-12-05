@@ -1,0 +1,8 @@
+sample,expected,prediction,correct,best_candidate,second_candidate,distance,second_distance,margin,progress,early,decision_frames,total_frames,decision_time_ms,saved_ms,final_prediction
+tools/dtw_eval/datasets/xin_chao/sample_07.csv,xin_chao,REJECT,False,xin_chao,NONE,0.15493974089622498,inf,0.0,1.0,False,31,31,600,0,REJECT
+tools/dtw_eval/datasets/xin_chao/sample_09.csv,xin_chao,REJECT,False,xin_chao,NONE,0.2023330181837082,inf,0.0,1.0,False,22,22,420,0,REJECT
+tools/dtw_eval/datasets/xin_chao/sample_12.csv,xin_chao,REJECT,False,xin_chao,NONE,0.3227112293243408,inf,0.0,0.9642857313156128,False,35,35,680,0,REJECT
+tools/dtw_eval/datasets/xin_chao/sample_17.csv,xin_chao,REJECT,False,xin_chao,NONE,0.19094990193843842,inf,0.0,1.0,False,32,32,620,0,REJECT
+tools/dtw_eval/datasets/xin_chao/sample_22.csv,xin_chao,REJECT,False,xin_chao,NONE,0.2920008897781372,inf,0.0,1.0,False,42,42,820,0,REJECT
+tools/dtw_eval/datasets/xin_chao/sample_24.csv,xin_chao,REJECT,False,xin_chao,NONE,0.3498755097389221,inf,0.0,0.5,False,22,22,420,0,REJECT
+tools/dtw_eval/datasets/xin_chao/sample_30.csv,xin_chao,REJECT,False,xin_chao,NONE,0.543477475643158,inf,0.0,0.5,False,33,33,640,0,REJECT

@@ -1,0 +1,133 @@
+{
+  "samples": 122,
+  "correct": 94,
+  "rejected": 21,
+  "early_exits": 83,
+  "wrong_early_exits": 6,
+  "final_correct": 92,
+  "mean_saved_ms": 429.8360655737705,
+  "per_label": {
+    "A": {
+      "correct": 3,
+      "total": 5
+    },
+    "B": {
+      "correct": 4,
+      "total": 5
+    },
+    "C": {
+      "correct": 3,
+      "total": 5
+    },
+    "D": {
+      "correct": 3,
+      "total": 5
+    },
+    "DD": {
+      "correct": 2,
+      "total": 5
+    },
+    "E": {
+      "correct": 2,
+      "total": 5
+    },
+    "G": {
+      "correct": 4,
+      "total": 5
+    },
+    "H": {
+      "correct": 4,
+      "total": 5
+    },
+    "I": {
+      "correct": 4,
+      "total": 5
+    },
+    "K": {
+      "correct": 4,
+      "total": 5
+    },
+    "L": {
+      "correct": 5,
+      "total": 5
+    },
+    "M": {
+      "correct": 5,
+      "total": 5
+    },
+    "N": {
+      "correct": 5,
+      "total": 5
+    },
+    "O": {
+      "correct": 3,
+      "total": 5
+    },
+    "P": {
+      "correct": 5,
+      "total": 5
+    },
+    "Q": {
+      "correct": 5,
+      "total": 5
+    },
+    "R": {
+      "correct": 4,
+      "total": 5
+    },
+    "S": {
+      "correct": 5,
+      "total": 5
+    },
+    "T": {
+      "correct": 5,
+      "total": 5
+    },
+    "U": {
+      "correct": 5,
+      "total": 5
+    },
+    "V": {
+      "correct": 4,
+      "total": 5
+    },
+    "X": {
+      "correct": 4,
+      "total": 5
+    },
+    "Y": {
+      "correct": 5,
+      "total": 5
+    },
+    "xin_chao": {
+      "correct": 1,
+      "total": 7
+    }
+  },
+  "templates": {
+    "A": "tools/dtw_eval/datasets/tu_the_tinh/A/sample_19.csv",
+    "B": "tools/dtw_eval/datasets/tu_the_tinh/B/sample_03.csv",
+    "C": "tools/dtw_eval/datasets/tu_the_tinh/C/sample_12.csv",
+    "D": "tools/dtw_eval/datasets/tu_the_tinh/D/sample_07.csv",
+    "DD": "tools/dtw_eval/datasets/tu_the_tinh/DD/sample_10.csv",
+    "E": "tools/dtw_eval/datasets/tu_the_tinh/E/sample_07.csv",
+    "G": "tools/dtw_eval/datasets/tu_the_tinh/G/sample_08.csv",
+    "H": "tools/dtw_eval/datasets/tu_the_tinh/H/sample_06.csv",
+    "I": "tools/dtw_eval/datasets/tu_the_tinh/I/sample_10.csv",
+    "K": "tools/dtw_eval/datasets/tu_the_tinh/K/sample_16.csv",
+    "L": "tools/dtw_eval/datasets/tu_the_tinh/L/sample_04.csv",
+    "M": "tools/dtw_eval/datasets/tu_the_tinh/M/sample_11.csv",
+    "N": "tools/dtw_eval/datasets/tu_the_tinh/N/sample_20.csv",
+    "O": "tools/dtw_eval/datasets/tu_the_tinh/O/sample_13.csv",
+    "P": "tools/dtw_eval/datasets/tu_the_tinh/P/sample_07.csv",
+    "Q": "tools/dtw_eval/datasets/tu_the_tinh/Q/sample_08.csv",
+    "R": "tools/dtw_eval/datasets/tu_the_tinh/R/sample_19.csv",
+    "S": "tools/dtw_eval/datasets/tu_the_tinh/S/sample_09.csv",
+    "T": "tools/dtw_eval/datasets/tu_the_tinh/T/sample_08.csv",
+    "U": "tools/dtw_eval/datasets/tu_the_tinh/U/sample_11.csv",
+    "V": "tools/dtw_eval/datasets/tu_the_tinh/V/sample_17.csv",
+    "X": "tools/dtw_eval/datasets/tu_the_tinh/X/sample_12.csv",
+    "Y": "tools/dtw_eval/datasets/tu_the_tinh/Y/sample_13.csv",
+    "xin_chao": "tools/dtw_eval/datasets/xin_chao/sample_01.csv"
+  }
+}

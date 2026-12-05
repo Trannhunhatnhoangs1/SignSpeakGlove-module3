@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SignSpeak · Mô phỏng bàn tay trái</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="model.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<header><div><div class="eyebrow">SIGNSPEAK GLOVE / MODULE 1</div><h1>Bàn tay trái<span class="badge">3D</span></h1></div>
+  <div class="header-note">11 kênh cảm biến<br><strong>50 Hz · 20 ms / mẫu</strong></div></header>
+<main>
+  <aside class="panel controls">
+    <h2>Thu thập dữ liệu</h2>
+    <label for="dataset-label" class="muted">Nhãn cử chỉ (không dấu)</label>
+    <input id="dataset-label" type="text" maxlength="64" placeholder="xin_chao" autocomplete="off">
+    <label for="collection-mode" class="muted">Chế độ thu</label>
+    <select id="collection-mode"><option value="dynamic">Cử chỉ động</option><option value="static">Tư thế tĩnh (chữ / số)</option></select>
+    <button id="dataset-folder" class="secondary">Chọn thư mục dataset</button>
+    <button id="collect" disabled>Chuẩn bị thu mẫu</button>
+    <button id="cancel-collect" class="secondary" hidden>Hủy lượt thu</button>
+    <label id="reference-option" class="small" hidden><input id="mark-reference" type="checkbox"> Đánh dấu làm mẫu đại diện</label>
+    <p id="dataset-status" class="small" role="status">Chưa chọn thư mục lưu.</p>
+    <p class="small">T&#297;nh: gi&#7919; y&#234;n khi thu. &#272;&#7897;ng: th&#7921;c hi&#7879;n c&#7917; ch&#7881; sau &#273;&#7871;m ng&#432;&#7907;c, t&#7921; ch&#7889;t sau 75 m&#7851;u (kho&#7843;ng 1,5 gi&#226;y); c&#243; th&#7875; b&#7845;m Ho&#224;n t&#7845;t s&#7899;m.</p>
+    <div class="divider"></div>
+    <h2>Nguồn chuyển động</h2>
+    <p class="muted">Một cửa sổ dữ liệu, tối đa 75 mẫu.</p>
+    <button id="open-file" type="button">Mở file CSV / JSON</button>
+    <input id="file" type="file" accept=".csv,.json,.txt" hidden>
+    <div id="opened-reference-option" hidden>
+      <label class="small"><input id="opened-reference" type="checkbox" disabled> Mẫu đại diện</label>
+      <p id="opened-reference-status" class="small" role="status"></p>
+    </div>
+    <button id="demo" class="secondary">Dùng dữ liệu demo</button>
+    <details><summary>Dán ma trận window_buf</summary>
+      <label for="input" class="muted">JSON hoặc CSV · 11 cột / hàng</label>
+      <textarea id="input" spellcheck="false" placeholder='[[0,0,0,0,0,0,0,1,0,0,0], ...]'></textarea>
+      <button id="load">Nạp dữ liệu</button>
+    </details>
+    <div class="divider"></div>
+    <h2>ESP32 qua USB</h2>
+    <p class="muted">Chrome / Edge · 115200 baud. Đóng Serial Monitor trước khi kết nối.</p>
+    <button id="connect" class="secondary">Kết nối cổng COM</button>
+    <button id="dump" class="secondary" disabled>Đọc cửa sổ gần nhất (d)</button>
+    <button id="calibrate" class="secondary" disabled>Hiệu chỉnh găng tay (c)</button>
+    <p id="calibration-status" class="small" role="status">Chưa hiệu chỉnh.</p>
+    <p id="calibration-details" class="small"></p>
+    <p id="serial-status" class="muted" role="status">Chưa kết nối.</p>
+    <p class="small">Kết nối để xem trực tiếp. Đọc cửa sổ sẽ dừng luồng; kết nối lại để tiếp tục xem trực tiếp.</p>
+    <div class="divider"></div>
+    <h2>Quy ước dữ liệu</h2>
+    <p class="small">F₁…F₅: cái → trỏ → giữa → áp út → út, trong [0, 1].<br>A: gia tốc (g). G: vận tốc góc (°/s).</p>
+    <a href="README.md">Hướng dẫn &amp; giới hạn mô hình ↗</a>
+  </aside>
+  <section class="stage">
+    <div class="stage-top"><div><span class="live-dot"></span><strong id="source">DEMO · Dữ liệu tổng hợp</strong> <button id="return-live" class="secondary compact" type="button" hidden>Quay lại trực tiếp</button></div>
+      <span class="badge neutral">TAY TRÁI</span></div>
+    <div id="message" role="status" aria-live="polite"></div>
+    <div class="viewport">
+      <canvas id="hand" tabindex="0" aria-label="Mô hình bàn tay trái 3D. Dùng phím mũi tên để di chuyển bàn tay." aria-describedby="drag-hint">Mô hình 3D bàn tay trái.</canvas>
+      <div class="view-label"><small id="drag-hint">Kéo để xoay bàn tay · Cuộn để thu phóng</small></div>
+      <div class="axes-note">X ngang · Y đầu ngón · Z mu tay</div>
+    </div>
+    <div class="view-controls">
+      <button id="move-hand" type="button" aria-pressed="false">Di chuyển tay</button><button id="center-hand" type="button">Về giữa</button>
+      <label><input id="imu" type="checkbox" checked> Áp dụng hướng IMU</label></div>
+    <p class="small"><label for="mount">Chiều gắn MPU: </label><select id="mount"><option value="glove">Găng hiện tại (hiệu chỉnh 3 trục)</option><option value="0">Trục gốc (0°)</option><option value="90" selected>+X về đầu ngón tay, +Y sang trái</option><option value="-90">+X về cổ tay, +Y sang phải</option></select></p>
+    <div class="player">
+      <div class="player-top"><button id="play" class="play">Phát</button><button id="reset" class="secondary compact">Về đầu</button>
+        <span id="frame-label" class="mono"></span><label class="speed">Tốc độ <select id="speed" aria-label="Tốc độ phát"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
+        <label><input id="loop" type="checkbox" checked> Lặp</label></div>
+      <label class="sr-only" for="timeline">Tua tới mẫu</label><input id="timeline" type="range" min="0" max="74" value="0" step="1">
+      <div class="timeline-meta"><span id="time-label">0 ms</span><span id="phase-label">Pre-roll · mẫu 1–8</span><span id="duration"></span></div>
+    </div>
+    <p class="footnote">Góc khớp được ước lượng từ Flex. Hướng IMU tương đối, yaw có thể trôi. Vị trí trong khung được chỉnh thủ công.</p>
+  </section>
+  <aside class="panel telemetry">
+    <div class="eyebrow">DỮ LIỆU TẠI MẪU ĐANG XEM</div><h2>Độ gập từng ngón</h2>
+    <div id="flex-readouts"></div>
+    <div class="divider"></div><h2>IMU · 6 trục</h2>
+    <table><thead><tr><th>Kênh</th><th>X</th><th>Y</th><th>Z</th></tr></thead><tbody>
+      <tr><th scope="row">A (g)</th><td id="ax"></td><td id="ay"></td><td id="az"></td></tr>
+      <tr><th scope="row">G (°/s)</th><td id="gx"></td><td id="gy"></td><td id="gz"></td></tr></tbody></table>
+    <h2 class="orientation-title">Hướng tay ước lượng</h2><div class="angle-grid"><div>Roll<strong id="roll"></strong></div><div>Pitch<strong id="pitch"></strong></div><div>Yaw*<strong id="yaw"></strong></div></div>
+    <p class="small">*Mốc yaw = 0 ở đầu cửa sổ. Roll, pitch, yaw đã đổi theo chiều gắn MPU đã chọn.</p>
+    <div class="divider"></div><h2>Góc khớp ước lượng (°)</h2>
+    <table><thead><tr><th>Ngón</th><th>MCP</th><th>PIP</th><th>DIP</th></tr></thead><tbody id="joint-readouts"></tbody></table>
+    <p class="small">Ngón cái hiển thị CMC / MCP / IP. Các góc không phải dữ liệu cảm biến riêng.</p>
+  </aside>
+</main>
+<footer>Dựa trên <a href="https://github.com/ErnestWang31/hand-kinematics" target="_blank" rel="noreferrer">Ernest Wang / hand-kinematics</a> · <a href="LICENSE.upstream">MIT License</a><span>Module 1 → window_buf[t][11]</span></footer>
+</body></html>

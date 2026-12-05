@@ -1,0 +1,10 @@
+[
+  {
+    "sample": "tools/dtw_eval/datasets/xin_chao/sample_03.csv",
+    "duplicate_of": "tools/dtw_eval/datasets/xin_chao/sample_02.csv"
+  },
+  {
+    "sample": "tools/dtw_eval/datasets/xin_chao/sample_21.csv",
+    "duplicate_of": "tools/dtw_eval/datasets/xin_chao/sample_20.csv"
+  }
+]

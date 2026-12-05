@@ -1,0 +1,5 @@
+# Python 3.10+; scripts under tools/ use only stdlib (sqlite3, argparse, zipfile).
+# This installs PlatformIO CLI for building/flashing the ESP32 firmware.
+platformio>=6.1.18,<7
+# React/Capacitor dependencies: pnpm install (package.json + pnpm-lock.yaml).
+# Java/Android SDK: install through Android Studio, not pip.

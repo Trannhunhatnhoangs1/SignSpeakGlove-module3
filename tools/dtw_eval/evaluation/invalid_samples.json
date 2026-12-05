@@ -1,0 +1,22 @@
+[
+  {
+    "sample": "tools/dtw_eval/datasets/tu_the_tinh/E/sample_10.csv",
+    "reason": "empty CSV"
+  },
+  {
+    "sample": "tools/dtw_eval/datasets/tu_the_tinh/E/sample_17.csv",
+    "reason": "empty CSV"
+  },
+  {
+    "sample": "tools/dtw_eval/datasets/tu_the_tinh/K/sample_14.csv",
+    "reason": "empty CSV"
+  },
+  {
+    "sample": "tools/dtw_eval/datasets/tu_the_tinh/S/sample_20.csv",
+    "reason": "empty CSV"
+  },
+  {
+    "sample": "tools/dtw_eval/datasets/tu_the_tinh/Y/sample_02.csv",
+    "reason": "empty CSV"
+  }
+]

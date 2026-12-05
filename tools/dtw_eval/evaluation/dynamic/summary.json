@@ -1,0 +1,18 @@
+{
+  "samples": 7,
+  "correct": 0,
+  "rejected": 7,
+  "early_exits": 0,
+  "wrong_early_exits": 0,
+  "final_correct": 0,
+  "mean_saved_ms": 0,
+  "per_label": {
+    "xin_chao": {
+      "correct": 0,
+      "total": 7
+    }
+  },
+  "templates": {
+    "xin_chao": "tools/dtw_eval/datasets/xin_chao/sample_01.csv"
+  }
+}
